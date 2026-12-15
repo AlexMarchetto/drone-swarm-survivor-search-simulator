@@ -1,6 +1,8 @@
 # Simulation multi-agents (grille, agents, DataCollector, batch_run)
 # L'extra [rec] installe aussi Solara (visualisation web) et matplotlib
 mesa[rec]>=3.1,<4
+# Solara 1.64 n'affiche pas les composants SolaraViz (erreur JavaScript vue-grid-layout)
+solara>=1.69
 
 # Analyse des résultats d'expériences
 pandas
