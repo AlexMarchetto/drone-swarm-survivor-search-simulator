@@ -8,8 +8,8 @@ import pytest
 
 from drone_swarm.config import Params
 from drone_swarm.experiments import (
-    FOUND, SCALES, calibrate_storm, pad_runs, run_batch, success_rate, success_vs_deadline,
-    summary_at, time_to_all,
+    FOUND, SCALES, completion_curve, duration_stats, final_state, mission_durations, pad_runs,
+    quantile, run_batch, summary,
 )
 from drone_swarm.model import SwarmModel
 
@@ -57,7 +57,7 @@ def test_batch_run_une_ligne_par_tick_et_par_graine():
 
 def test_batch_run_reproductible_et_identique_au_modele():
     df = run_batch({"n_drones": 2}, seeds=[7], horizon=30)
-    m = SwarmModel(seed=7, n_drones=2, storm_tick=30)
+    m = SwarmModel(seed=7, n_drones=2, max_ticks=30)
     while m.running:
         m.step()
     assert df[FOUND].iloc[-1] == 100 * m.n_found() / len(m.survivors)
@@ -82,41 +82,49 @@ def test_pad_runs_prolonge_jusqu_a_l_horizon():
     assert fin[("a", 1)] == 100 and fin[("b", 2)] == 30       # dernière valeur recopiée
 
 
-def test_time_to_all():
-    t = time_to_all(fake_runs()).set_index(["config", "seed"])["t_all"]
-    assert t[("a", 1)] == 3 and t[("a", 2)] == 5 and t[("b", 1)] == 4
-    assert math.isnan(t[("b", 2)])                             # jamais 10/10
+def test_duree_des_missions():
+    d = mission_durations(fake_runs()).set_index(["config", "seed"])["duration"]
+    assert d[("a", 1)] == 3 and d[("a", 2)] == 5 and d[("b", 1)] == 4
+    assert math.isnan(d[("b", 2)])                             # jamais 10/10
 
 
-def test_success_rate():
-    rates = success_rate(fake_runs(), deadline=4)
-    assert rates["a"] == 0.5 and rates["b"] == 0.5
-    assert success_rate(fake_runs(), deadline=5)["a"] == 1.0
+def test_missions_terminees_au_cours_du_temps():
+    curve = completion_curve(fake_runs(), range(8)).set_index(["config", "tick"])["completed"]
+    assert curve[("a", 2)] == 0 and curve[("a", 3)] == 0.5 and curve[("a", 5)] == 1
+    assert curve[("b", 7)] == 0.5                              # b/2 n'est jamais terminée
+    for _, c in completion_curve(fake_runs(), range(8)).groupby("config"):
+        assert c["completed"].is_monotonic_increasing
 
 
-def test_success_vs_deadline_croissant():
-    rates = success_vs_deadline(fake_runs(), range(8))
-    for _, r in rates.groupby("config"):
-        assert r["success"].is_monotonic_increasing
+def test_quantile_une_mission_non_terminee_compte_comme_infinie():
+    durees = pd.Series([3, float("nan")])
+    assert quantile(durees, 0.5) == 3
+    assert quantile(durees, 1.0) == math.inf
+    assert quantile(pd.Series([10, 20, 30, 40]), 0.5) == 20
 
 
-def test_calibration_mediane():
-    # Configuration a : tout trouvé aux ticks 3 et 5 → la moitié réussit à partir du tick 3
-    assert calibrate_storm(fake_runs(), reference="a", target=0.5) == 3
-    assert success_rate(fake_runs(), deadline=3)["a"] == 0.5
+def test_duration_stats():
+    stats = duration_stats(fake_runs())
+    assert stats.loc["a", "median"] == 3 and stats.loc["a", "completed"] == 100
+    assert stats.loc["b", "median"] == 4 and stats.loc["b", "completed"] == 50
 
 
-def test_calibration_compte_les_echecs():
-    # Configuration b : tick 4 pour la graine 1, jamais pour la graine 2 (échec, pas ignorée)
-    assert calibrate_storm(fake_runs(), reference="b", target=0.5) == 4
-    with pytest.raises(ValueError):
-        calibrate_storm(fake_runs(), reference="b", target=1.0)
+def test_duration_stats_par_parametre_balaye():
+    df = fake_runs().assign(portee=lambda d: d["config"].map({"a": 5, "b": 0}))
+    stats = duration_stats(df, by="portee")
+    assert stats.loc[5, "median"] == 3 and stats.loc[0, "completed"] == 50
 
 
-def test_summary_at():
-    table = summary_at(pad_runs(fake_runs(), horizon=10), deadline=4)
-    assert table.loc["a", "Taux de réussite (%)"] == 50
-    assert table.loc["b", "Survivants trouvés (moy.)"] == pytest.approx((100 + 30) / 2 / 10)
+def test_final_state_derniere_ligne_de_chaque_simulation():
+    fin = final_state(fake_runs()).set_index(["config", "seed"])
+    assert fin.loc[("a", 2), "Step"] == 5 and fin.loc[("b", 2), FOUND] == 30
+
+
+def test_summary():
+    table = summary(fake_runs(), SCALES["sim2"])
+    assert table.loc["a", "Missions terminées (%)"] == 100
+    assert table.loc["a", "Durée médiane (min)"] == 1.5         # 3 ticks de 30 s
+    assert table.loc["b", "Survivants trouvés à la fin"] == pytest.approx((100 + 30) / 2 / 10)
 
 
 # ---------- Correction 1 : cases balayées par le capteur ----------
@@ -172,7 +180,7 @@ def test_esquive_sur_place_si_aucune_case_libre():
 @pytest.mark.parametrize("seed", [0, 2])
 def test_plus_d_interblocage_sans_communication(seed):
     """Graines 0 et 2 : avant les corrections, des drones restaient bloqués des centaines de ticks."""
-    m = SwarmModel(seed=seed, storm_tick=400, comm_enabled=False, comm_range=0,
+    m = SwarmModel(seed=seed, max_ticks=400, comm_enabled=False, comm_range=0,
                    **SCALES["sim1"].params())
     while m.running:
         m.step()
@@ -180,7 +188,7 @@ def test_plus_d_interblocage_sans_communication(seed):
 
 
 def test_jamais_deux_drones_en_exploration_sur_la_meme_case():
-    m = SwarmModel(seed=3, comm_enabled=False, storm_tick=300, **SCALES["sim1"].params())
+    m = SwarmModel(seed=3, comm_enabled=False, max_ticks=300, **SCALES["sim1"].params())
     while m.running:
         m.step()
         positions = [d.position for d in m.drones

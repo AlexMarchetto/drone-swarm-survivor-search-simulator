@@ -102,7 +102,7 @@ def test_un_message_est_lu_au_tick_suivant():
 def test_avec_communication_tout_le_monde_apprend_un_survivant():
     # Portée infinie : un survivant détecté au tick t est connu de tous au tick t + 2
     # (t+1 : il part dans les messages ; t+2 : les messages sont lus)
-    m = SwarmModel(Params(seed=5, comm_range=INFINI, storm_tick=10_000))
+    m = SwarmModel(Params(seed=5, comm_range=INFINI, max_ticks=10_000))
     while m.n_found() == 0:
         m.step()
     premier = next(s for s in m.survivors if s.found_at is not None).cell.coordinate
@@ -112,7 +112,7 @@ def test_avec_communication_tout_le_monde_apprend_un_survivant():
 
 
 def test_sans_communication_chacun_ne_connait_que_ce_qu_il_a_vu():
-    m = SwarmModel(Params(seed=6, comm_enabled=False, storm_tick=10_000))
+    m = SwarmModel(Params(seed=6, comm_enabled=False, max_ticks=10_000))
     visitees = {drone: {drone.position} for drone in m.drones}
     for _ in range(200):
         m.step()
@@ -157,7 +157,7 @@ def test_la_communication_reduit_les_cibles_en_double():
     def doublons(comm):
         total = 0
         for graine in range(5):
-            m = SwarmModel(Params(seed=graine, comm_enabled=comm, comm_range=INFINI, storm_tick=10_000))
+            m = SwarmModel(Params(seed=graine, comm_enabled=comm, comm_range=INFINI, max_ticks=10_000))
             for _ in range(100):
                 m.step()
                 cibles = [d.target for d in m.drones if d.state == "exploring" and d.target]
@@ -171,7 +171,7 @@ def test_la_communication_reduit_les_cibles_en_double():
 
 def test_jamais_deux_drones_en_exploration_sur_la_meme_case():
     for graine in range(5):
-        m = SwarmModel(Params(seed=graine, storm_tick=10_000))
+        m = SwarmModel(Params(seed=graine, max_ticks=10_000))
         for _ in range(300):
             m.step()
             positions = [d.position for d in m.drones
@@ -181,7 +181,7 @@ def test_jamais_deux_drones_en_exploration_sur_la_meme_case():
 
 def test_un_drone_qui_rentre_n_est_jamais_bloque():
     for graine in range(5):
-        m = SwarmModel(Params(seed=graine, storm_tick=10_000))
+        m = SwarmModel(Params(seed=graine, max_ticks=10_000))
         for _ in range(300):
             distances_avant = {d: m.city.dist_to_base[d.position] for d in m.drones}
             m.step()
@@ -192,7 +192,7 @@ def test_un_drone_qui_rentre_n_est_jamais_bloque():
 
 def test_l_evitement_de_collision_se_declenche():
     # 5 drones sur une petite carte : ils se gênent forcément de temps en temps
-    m = SwarmModel(Params(seed=9, storm_tick=10_000))
+    m = SwarmModel(Params(seed=9, max_ticks=10_000))
     for _ in range(300):
         m.step()
     assert m.blocked_moves > 0
@@ -201,7 +201,7 @@ def test_l_evitement_de_collision_se_declenche():
 # ---------- Rapport à la base ----------
 
 def test_un_survivant_est_rapporte_apres_avoir_ete_trouve():
-    m = SwarmModel(Params(seed=10, storm_tick=10_000))
+    m = SwarmModel(Params(seed=10, max_ticks=10_000))
     for _ in range(300):
         m.step()
     assert m.n_reported() > 0
@@ -227,7 +227,7 @@ def test_rapporte_seulement_par_un_drone_pose_a_la_base():
 
 def test_simulation_avec_communication_reproductible():
     def trajectoire():
-        m = SwarmModel(Params(seed=42, storm_tick=10_000))
+        m = SwarmModel(Params(seed=42, max_ticks=10_000))
         positions = []
         for _ in range(100):
             m.step()

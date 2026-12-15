@@ -83,9 +83,8 @@ def draw_city(ax, model) -> None:
                     fontsize=9, fontweight="bold", zorder=6)
 
     # 7. Mise en forme
-    restant = max(0, model.params.storm_tick - model.steps)
-    ax.set_title(f"Tick {model.steps} — tempête dans {restant} ticks "
-                 f"({restant * TICK_S // 60} min)", fontsize=11)
+    ax.set_title(f"Tick {model.steps} — {model.steps * TICK_S // 60} min de recherche",
+                 fontsize=11)
     ax.set_xlim(-0.5, width - 0.5)
     ax.set_ylim(-0.5, height - 0.5)
     ax.set_aspect("equal")
@@ -122,9 +121,12 @@ def status_text(model) -> str:
     total = len(model.survivors)
     etats = {state: sum(d.state == state for d in model.drones) for state in STATE_COLORS}
     if model.n_found() == total:
-        issue = f"✅ **Mission réussie** : les {total} survivants ont été trouvés."
+        fin = model.finished_at if model.finished_at is not None else model.steps
+        issue = (f"✅ **Mission terminée** : les {total} survivants ont été trouvés en "
+                 f"{fin} ticks ({fin * TICK_S // 60} min).")
     elif not model.running:
-        issue = f"🌪️ **La tempête est arrivée** : {model.n_found()} survivants sur {total} trouvés."
+        issue = (f"⏹️ **Limite de simulation atteinte** ({model.steps} ticks) : "
+                 f"{model.n_found()} survivants sur {total} trouvés.")
     else:
         issue = "🔎 Recherche en cours…"
     comm = (f"activée, portée {model.params.comm_range} cases" if model.params.comm_enabled
@@ -148,8 +150,8 @@ def status_text(model) -> str:
 def parameters_text(p) -> str:
     """Rappel des paramètres de la simulation (Solara n'affiche pas la valeur des curseurs)."""
     return (f"*Paramètres : graine {p.seed}, grille {p.width}×{p.height}, {p.n_drones} drones, "
-            f"{p.n_survivors} survivants, ruines {p.obstacle_ratio:.0%}, tempête au tick "
-            f"{p.storm_tick}, portée radio {p.comm_range} cases, détection {p.detection_radius}, "
+            f"{p.n_survivors} survivants, ruines {p.obstacle_ratio:.0%}, "
+            f"portée radio {p.comm_range} cases, détection {p.detection_radius}, "
             f"stratégie {p.strategy}.*")
 
 

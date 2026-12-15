@@ -32,7 +32,7 @@ def test_drones_crees_a_la_base():
 # ---------- Déplacements ----------
 
 def test_un_drone_ne_vole_jamais_sur_un_obstacle():
-    m = SwarmModel(Params(n_drones=3, seed=2, storm_tick=1000))
+    m = SwarmModel(Params(n_drones=3, seed=2, max_ticks=1000))
     for positions in trajectoire(m, 200):
         for pos in positions:
             assert pos not in m.city.obstacles
@@ -41,7 +41,7 @@ def test_un_drone_ne_vole_jamais_sur_un_obstacle():
 def test_un_drone_avance_d_une_case_par_tick():
     # Chaque déplacement va vers une case voisine accessible,
     # sauf pendant la recharge où le drone reste posé à la base (étape 2b)
-    m = SwarmModel(Params(n_drones=1, seed=3, storm_tick=1000))
+    m = SwarmModel(Params(n_drones=1, seed=3, max_ticks=1000))
     drone = m.drones[0]
     for _ in range(200):
         avant = drone.position
@@ -54,7 +54,7 @@ def test_un_drone_avance_d_une_case_par_tick():
 
 
 def test_explored_contient_les_cases_visitees():
-    m = SwarmModel(Params(n_drones=1, seed=4, storm_tick=1000))
+    m = SwarmModel(Params(n_drones=1, seed=4, max_ticks=1000))
     visitees = {m.drones[0].position}
     for positions in trajectoire(m, 50):
         visitees.add(positions[0])
@@ -106,7 +106,7 @@ def test_rayon_1_voit_la_case_voisine():
 
 
 def test_la_date_de_decouverte_n_est_jamais_ecrasee():
-    m = SwarmModel(Params(n_drones=2, seed=7, storm_tick=1000))
+    m = SwarmModel(Params(n_drones=2, seed=7, max_ticks=1000))
     survivant = m.survivors[0]
     m.drones[0].move_to(survivant.cell.coordinate)
     m.detect_survivors()
@@ -121,8 +121,8 @@ def test_la_date_de_decouverte_n_est_jamais_ecrasee():
 
 # ---------- Fin de simulation ----------
 
-def test_la_tempete_arrete_la_simulation():
-    m = SwarmModel(Params(n_drones=1, seed=8, storm_tick=5))
+def test_la_limite_de_securite_arrete_la_simulation():
+    m = SwarmModel(Params(n_drones=1, seed=8, max_ticks=5))
     while m.running and m.steps < 100:            # garde-fou contre une boucle infinie
         m.step()
     assert m.steps == 5
@@ -130,8 +130,17 @@ def test_la_tempete_arrete_la_simulation():
 
 
 def test_tous_trouves_arrete_la_simulation():
-    m = SwarmModel(Params(seed=9, storm_tick=1000))
+    m = SwarmModel(Params(seed=9, max_ticks=1000))
     for survivant in m.survivors:                 # on triche : tout le monde est trouvé
         survivant.found_at = 0
     m.step()
     assert not m.running
+    assert m.finished_at == 1                     # durée de la mission
+
+
+def test_la_simulation_continue_tant_que_tout_n_est_pas_trouve():
+    m = SwarmModel(Params(seed=9))
+    for _ in range(50):
+        m.step()
+    assert m.running == (m.n_found() < len(m.survivors))
+    assert m.finished_at is None or m.n_found() == len(m.survivors)

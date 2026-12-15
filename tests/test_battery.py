@@ -10,7 +10,7 @@ def test_un_drone_peut_toujours_rentrer():
     # L'invariant démontré : batterie >= distance à la base, à CHAQUE tick.
     # On le vérifie sur 10 cartes, 5 drones, 1000 ticks (bien plus que la mission).
     for graine in range(10):
-        m = SwarmModel(Params(seed=graine, storm_tick=10_000))
+        m = SwarmModel(Params(seed=graine, max_ticks=10_000))
         for _ in range(1000):
             m.step()
             for drone in m.drones:
@@ -20,7 +20,7 @@ def test_un_drone_peut_toujours_rentrer():
 def test_invariant_sur_une_grande_carte():
     # Sur une grille 30 x 30, la base peut être à plus de 28 cases :
     # le drone doit rentrer bien avant d'avoir vidé sa batterie.
-    m = SwarmModel(Params(width=30, height=30, seed=0, storm_tick=10_000))
+    m = SwarmModel(Params(width=30, height=30, seed=0, max_ticks=10_000))
     for _ in range(1000):
         m.step()
         for drone in m.drones:
@@ -40,7 +40,7 @@ def test_un_drone_en_vol_consomme_1_par_tick():
 # ---------- Retour ----------
 
 def test_le_retour_se_rapproche_d_une_case_par_tick():
-    m = SwarmModel(Params(n_drones=1, seed=2, storm_tick=10_000))
+    m = SwarmModel(Params(n_drones=1, seed=2, max_ticks=10_000))
     drone = m.drones[0]
     for _ in range(500):
         distance_avant = m.city.dist_to_base[drone.position]
@@ -101,7 +101,7 @@ def test_le_drone_repart_apres_la_recharge():
 
 def test_cycle_complet_des_etats():
     # Sur une longue mission, un drone passe par les 3 états
-    m = SwarmModel(Params(n_drones=1, seed=7, storm_tick=10_000))
+    m = SwarmModel(Params(n_drones=1, seed=7, max_ticks=10_000))
     etats_vus = set()
     for _ in range(300):
         m.step()

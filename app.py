@@ -33,8 +33,6 @@ model_params = {
                    "label": "Portée radio"},
     "strategy": {"type": "Select", "value": "frontier", "values": ["frontier", "random"],
                  "label": "Stratégie"},
-    "storm_tick": {"type": "SliderInt", "value": 240, "min": 60, "max": 600, "step": 20,
-                   "label": "Tempête (tick)"},
     "n_survivors": {"type": "SliderInt", "value": 10, "min": 1, "max": 30, "step": 1,
                     "label": "Survivants"},
     "obstacle_ratio": {"type": "SliderFloat", "value": 0.15, "min": 0.0, "max": 0.3, "step": 0.05,

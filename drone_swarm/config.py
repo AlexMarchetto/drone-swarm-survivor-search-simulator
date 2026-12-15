@@ -26,7 +26,10 @@ class Params:
     base: tuple[int, int] | None = None   # None = centre de la grille (voir __post_init__)
     obstacle_ratio: float = 0.15      # proportion de cases interdites au vol
     n_survivors: int = 10
-    storm_tick: int = 240             # arrivée de la tempête
+    max_ticks: int = 5000             # limite de sécurité : la recherche s'arrête dès que tous
+                                      # les survivants sont trouvés (la tempête n'est que le contexte
+                                      # du scénario) ; cette limite ne sert que si un survivant
+                                      # est hors de portée de la batterie
 
     # Drones (valeurs de l'article converties)
     n_drones: int = 5

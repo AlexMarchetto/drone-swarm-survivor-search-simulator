@@ -1,10 +1,10 @@
 """Étape 6 : expériences en lot (batch_run) et analyse des résultats.
 
-Principe : la tempête ne change pas le comportement des drones, elle arrête seulement la
-simulation. On peut donc lancer chaque simulation SANS tempête (jusqu'à un horizon long)
-et calculer après coup le résultat pour n'importe quelle heure d'arrivée de la tempête.
-Une seule série de simulations donne ainsi les courbes « % trouvés(t) » ET le taux de
-réussite pour chaque échéance possible : c'est ce qui permet de calibrer la tempête.
+Chaque simulation tourne jusqu'à ce que les 10 survivants soient trouvés (la tempête n'est
+que le contexte du scénario : la recherche a lieu après). On compare donc les configurations
+sur la DURÉE DE LA MISSION (tick où le dernier survivant est trouvé) et sur la courbe
+« % de survivants trouvés au cours du temps ». Une limite de sécurité (max_ticks) arrête
+les rares simulations où un survivant est hors de portée de la batterie.
 """
 
 import math
@@ -88,11 +88,11 @@ def run_batch(params: dict, seeds, horizon: int, processes: int | None = 1,
     """Lance une simulation par graine avec batch_run et renvoie une ligne par tick.
 
     params : paramètres du modèle (une valeur, ou une liste de valeurs à balayer).
-    horizon : nombre maximal de ticks ; la tempête est repoussée à l'horizon.
+    horizon : limite de sécurité, en ticks (la simulation s'arrête avant si tout est trouvé).
     """
     results = mesa.batch_run(
         SwarmModel,
-        parameters={**params, "storm_tick": horizon},
+        parameters={**params, "max_ticks": horizon},
         rng=list(seeds),             # passé au paramètre `seed` du modèle
         max_steps=horizon,
         data_collection_period=1,    # une ligne par tick, pour les courbes
@@ -121,8 +121,8 @@ def run_scale(scale: Scale, seeds, horizon: int, processes: int | None = 1,
 
 def run_keys(df: pd.DataFrame) -> list[str]:
     """Colonnes qui identifient une simulation (configuration + graine)."""
-    keys = [c for c in ("scale", "config", "seed") if c in df.columns]
-    return keys + [c for c in ("comm_range", "n_drones") if c in df.columns and c not in keys]
+    candidates = ("scale", "config", "seed", "comm_enabled", "comm_range", "portee", "n_drones")
+    return [c for c in candidates if c in df.columns]
 
 
 def pad_runs(df: pd.DataFrame, horizon: int) -> pd.DataFrame:
@@ -152,54 +152,64 @@ def found_curve(df: pd.DataFrame, by: str = "config") -> pd.DataFrame:
     }).reset_index()
 
 
-def time_to_all(df: pd.DataFrame) -> pd.DataFrame:
-    """Tick où le dernier survivant est trouvé (NaN si la simulation n'a pas tout trouvé)."""
+def mission_durations(df: pd.DataFrame) -> pd.DataFrame:
+    """Durée de chaque mission : tick où le dernier survivant est trouvé.
+
+    NaN si la mission n'est pas terminée à la limite de sécurité (survivant hors de portée).
+    """
     keys = run_keys(df)
     done = df[df[FOUND] >= 100].groupby(keys)["Step"].min()
     runs = df.groupby(keys).size().index
-    return done.reindex(runs).rename("t_all").reset_index()
+    return done.reindex(runs).rename("duration").reset_index()
 
 
-def success_rate(df: pd.DataFrame, deadline: int, by: str = "config") -> pd.Series:
-    """Proportion des simulations qui trouvent les 10 survivants avant la tempête."""
-    t = time_to_all(df)
-    return (t["t_all"] <= deadline).groupby(t[by]).mean()
-
-
-def success_vs_deadline(df: pd.DataFrame, deadlines, by: str = "config") -> pd.DataFrame:
-    """Taux de réussite pour chaque heure d'arrivée possible de la tempête."""
-    t = time_to_all(df)
-    rows = [{by: group, "deadline": d, "success": (sub["t_all"] <= d).mean()}
-            for group, sub in t.groupby(by) for d in deadlines]
+def completion_curve(df: pd.DataFrame, ticks, by: str = "config") -> pd.DataFrame:
+    """Proportion des missions terminées au tick t, pour chaque t (fonction de répartition)."""
+    d = mission_durations(df)
+    rows = [{by: group, "tick": t, "completed": (sub["duration"] <= t).mean()}
+            for group, sub in d.groupby(by) for t in ticks]
     return pd.DataFrame(rows)
 
 
-def calibrate_storm(df: pd.DataFrame, reference: str, target: float = 0.5,
-                    by: str = "config") -> int:
-    """Heure de la tempête où la configuration de référence réussit dans `target` des cas.
+def quantile(durations: pd.Series, q: float) -> float:
+    """Quantile d'une série de durées où une mission non terminée compte comme infinie.
 
-    Règle de calibration : la tempête doit arriver assez tôt pour que la mission ne soit
-    pas toujours réussie (sinon toutes les configurations ont 100 % et on ne peut rien
-    comparer), mais assez tard pour qu'elle reste possible.
+    On ne peut pas simplement ignorer les missions non terminées : ce sont les plus longues,
+    les retirer rendrait la configuration meilleure qu'elle ne l'est.
     """
-    t = time_to_all(df)
-    # Une simulation qui n'a jamais tout trouvé compte comme un échec (temps infini)
-    times = sorted(t.loc[t[by] == reference, "t_all"].fillna(math.inf))
-    k = math.ceil(target * len(times))        # nombre de réussites nécessaires
-    if times[k - 1] == math.inf:
-        raise ValueError(f"{reference} n'atteint jamais {target:.0%} de réussite")
-    return int(times[k - 1])                  # première échéance avec k réussites
+    values = sorted(durations.fillna(math.inf))
+    return values[max(0, math.ceil(q * len(values)) - 1)]
 
 
-def summary_at(df: pd.DataFrame, deadline: int, by: str = "config") -> pd.DataFrame:
-    """Tableau de résultats à l'arrivée de la tempête (une ligne par configuration)."""
-    at = df[df["Step"] == deadline]
-    table = at.groupby(by).agg(**{
-        "Survivants trouvés (moy.)": (FOUND, lambda s: s.mean() / 10),
-        "Écart-type": (FOUND, lambda s: s.std() / 10),
-        "Couverture (%)": ("Couverture (%)", "mean"),
-        "Messages reçus": ("Messages reçus", "mean"),
-        "Déplacements bloqués": ("Déplacements bloqués", "mean"),
+def duration_stats(df: pd.DataFrame, by: str = "config") -> pd.DataFrame:
+    """Médiane et quartiles de la durée de la mission (en ticks), par configuration."""
+    d = mission_durations(df)
+    return d.groupby(by)["duration"].agg(
+        q25=lambda s: quantile(s, 0.25),
+        median=lambda s: quantile(s, 0.5),
+        q75=lambda s: quantile(s, 0.75),
+        completed=lambda s: 100 * s.notna().mean(),
+    )
+
+
+def final_state(df: pd.DataFrame) -> pd.DataFrame:
+    """Dernière ligne de chaque simulation (état à la fin de la mission)."""
+    return df.sort_values("Step").groupby(run_keys(df)).tail(1)
+
+
+def summary(df: pd.DataFrame, scale: Scale | None = None, by: str = "config") -> pd.DataFrame:
+    """Tableau de résultats : une ligne par configuration."""
+    stats = duration_stats(df, by)
+    end = final_state(df).groupby(by)
+    table = pd.DataFrame({
+        "Missions terminées (%)": stats["completed"],
+        "Durée médiane (ticks)": stats["median"],
+        "Durée Q1 (ticks)": stats["q25"],
+        "Durée Q3 (ticks)": stats["q75"],
     })
-    table.insert(2, "Taux de réussite (%)", 100 * success_rate(df, deadline, by))
+    if scale is not None:
+        table.insert(2, "Durée médiane (min)", scale.minutes(stats["median"]))
+    table["Survivants trouvés à la fin"] = end[FOUND].mean() / 10
+    table["Messages reçus"] = end["Messages reçus"].mean()
+    table["Déplacements bloqués"] = end["Déplacements bloqués"].mean()
     return table

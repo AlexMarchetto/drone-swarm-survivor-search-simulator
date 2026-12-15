@@ -22,7 +22,7 @@ def test_la_premiere_cible_est_a_une_case_de_la_base():
 
 def test_la_cible_est_toujours_une_case_libre_inexploree():
     for graine in range(5):
-        m = SwarmModel(Params(n_drones=1, seed=graine, storm_tick=10_000))
+        m = SwarmModel(Params(n_drones=1, seed=graine, max_ticks=10_000))
         drone = m.drones[0]
         for _ in range(100):
             cible = drone._choose_target()
@@ -33,7 +33,7 @@ def test_la_cible_est_toujours_une_case_libre_inexploree():
 
 
 def test_la_cible_est_la_plus_proche():
-    m = SwarmModel(Params(n_drones=1, seed=2, storm_tick=10_000))
+    m = SwarmModel(Params(n_drones=1, seed=2, max_ticks=10_000))
     drone = m.drones[0]
     for _ in range(30):
         m.step()
@@ -53,7 +53,7 @@ def test_pas_de_cible_quand_tout_est_explore():
 # ---------- Déplacement vers la cible ----------
 
 def test_chaque_pas_rapproche_de_la_cible():
-    m = SwarmModel(Params(n_drones=1, seed=4, storm_tick=10_000))
+    m = SwarmModel(Params(n_drones=1, seed=4, max_ticks=10_000))
     drone = m.drones[0]
     for _ in range(200):
         m.step()
@@ -71,7 +71,7 @@ def test_chaque_pas_rapproche_de_la_cible():
 
 def test_tout_explore_le_drone_se_balade():
     # Plus de cible : comportement de dernier recours (wander), le drone bouge quand même
-    m = SwarmModel(Params(n_drones=1, seed=5, storm_tick=10_000))
+    m = SwarmModel(Params(n_drones=1, seed=5, max_ticks=10_000))
     drone = m.drones[0]
     drone.explored = cases_libres(m)
     avant = drone.position
@@ -82,7 +82,7 @@ def test_tout_explore_le_drone_se_balade():
 
 def test_la_cible_est_conservee_pendant_le_retour():
     # Persévérance : rentrer recharger ne fait pas oublier la cible
-    m = SwarmModel(Params(n_drones=1, seed=6, storm_tick=10_000))
+    m = SwarmModel(Params(n_drones=1, seed=6, max_ticks=10_000))
     drone = m.drones[0]
     for _ in range(500):
         cible_avant = drone.target
@@ -95,7 +95,7 @@ def test_la_cible_est_conservee_pendant_le_retour():
 
 def test_un_drone_finit_par_tout_explorer():
     for graine in range(3):
-        m = SwarmModel(Params(n_drones=1, seed=graine, storm_tick=10_000))
+        m = SwarmModel(Params(n_drones=1, seed=graine, max_ticks=10_000))
         for _ in range(1000):
             m.step()
         assert m.drones[0].explored == cases_libres(m)
@@ -106,7 +106,7 @@ def test_frontier_explore_plus_que_random():
     def cases_explorees(strategie):
         total = 0
         for graine in range(10):
-            m = SwarmModel(Params(n_drones=1, seed=graine, strategy=strategie, storm_tick=10_000))
+            m = SwarmModel(Params(n_drones=1, seed=graine, strategy=strategie, max_ticks=10_000))
             for _ in range(100):
                 m.step()
             total += len(m.drones[0].explored)
@@ -131,7 +131,7 @@ def test_les_drones_se_dispersent():
 
 def test_frontier_est_reproductible():
     def trajectoire(graine):
-        m = SwarmModel(Params(seed=graine, storm_tick=10_000))
+        m = SwarmModel(Params(seed=graine, max_ticks=10_000))
         positions = []
         for _ in range(100):
             m.step()

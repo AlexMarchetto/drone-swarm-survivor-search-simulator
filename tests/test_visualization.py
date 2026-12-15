@@ -40,7 +40,7 @@ def test_arguments_nommes_base_au_centre():
 # ---------- DataCollector ----------
 
 def donnees(n_ticks=60, **reglages):
-    m = SwarmModel(storm_tick=10_000, **reglages)
+    m = SwarmModel(max_ticks=10_000, **reglages)
     for _ in range(n_ticks):
         m.step()
     return m, m.datacollector.get_model_vars_dataframe()
@@ -87,7 +87,7 @@ def dessiner(m):
 
 def test_la_carte_se_dessine_a_toutes_les_etapes():
     for reglages in [dict(), dict(comm_enabled=False), dict(n_drones=1), dict(width=30, height=30)]:
-        m = SwarmModel(seed=4, storm_tick=10_000, **reglages)
+        m = SwarmModel(seed=4, max_ticks=10_000, **reglages)
         dessiner(m)                          # état initial
         for _ in range(80):
             m.step()
@@ -95,17 +95,16 @@ def test_la_carte_se_dessine_a_toutes_les_etapes():
         assert "Tick 80" in ax.get_title()
 
 
-def test_le_titre_affiche_le_temps_avant_la_tempete():
-    m = SwarmModel(seed=5, storm_tick=240)
+def test_le_titre_affiche_la_duree_de_recherche():
+    m = SwarmModel(seed=5, max_ticks=10_000)
     for _ in range(40):
         m.step()
-    assert "200 ticks" in dessiner(m).get_title()      # 240 - 40
-    assert "100 min" in dessiner(m).get_title()        # 200 ticks de 30 s
+    assert "20 min de recherche" in dessiner(m).get_title()    # 40 ticks de 30 s
 
 
 def test_liens_radio_dessines_seulement_si_communication():
     def nb_lignes_pleines(comm):
-        m = SwarmModel(seed=6, comm_enabled=comm, comm_range=30, storm_tick=10_000)
+        m = SwarmModel(seed=6, comm_enabled=comm, comm_range=30, max_ticks=10_000)
         for _ in range(20):
             m.step()
         return sum(1 for ligne in dessiner(m).get_lines() if ligne.get_linestyle() == "-")
@@ -131,14 +130,28 @@ def test_tableau_de_bord_mission_reussie():
     m = SwarmModel(seed=7)
     for survivant in m.survivors:
         survivant.found_at = 0
-    assert "Mission réussie" in status_text(m)
+    assert "Mission terminée" in status_text(m)
 
 
-def test_tableau_de_bord_tempete():
-    m = SwarmModel(seed=7, storm_tick=3)
+def test_tableau_de_bord_duree_de_la_mission():
+    m = SwarmModel(seed=7, max_ticks=10_000)
     while m.running:
         m.step()
-    assert "tempête est arrivée" in status_text(m)
+    assert f"en {m.finished_at} ticks" in status_text(m)
+
+
+def test_tableau_de_bord_limite_de_securite():
+    m = SwarmModel(seed=7, max_ticks=3)
+    while m.running:
+        m.step()
+    assert "Limite de simulation atteinte" in status_text(m)
+
+
+def test_plus_aucune_mention_de_tempete_dans_la_simulation():
+    m = SwarmModel(seed=7)
+    m.step()
+    assert "tempête" not in status_text(m).lower()
+    assert "tempête" not in dessiner(m).get_title().lower()
 
 
 # ---------- L'application Solara ----------

@@ -66,6 +66,7 @@ class SwarmModel(mesa.Model):
 
         # Statistiques
         self.blocked_moves = 0          # déplacements refusés pour éviter une collision
+        self.finished_at = None         # tick où le dernier survivant est trouvé (durée de la mission)
 
         # 6. Collecte des indicateurs, une ligne par tick (courbes de la visualisation,
         #    analyse des expériences). Les noms des colonnes sont ceux des courbes.
@@ -100,8 +101,12 @@ class SwarmModel(mesa.Model):
         self.report_to_base()
         self.datacollector.collect(self)
 
-        # Fin de simulation
-        if self.steps >= self.params.storm_tick or self.n_found() == len(self.survivors):
+        # Fin de simulation : dès que tous les survivants sont trouvés (durée de la mission),
+        # ou à la limite de sécurité si certains restent introuvables
+        if self.n_found() == len(self.survivors):
+            self.finished_at = self.steps
+            self.running = False
+        elif self.steps >= self.params.max_ticks:
             self.running = False
 
     def sequential_phase(self) -> dict[DroneAgent, Pos]:

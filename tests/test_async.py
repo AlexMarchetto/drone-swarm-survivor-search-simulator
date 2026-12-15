@@ -13,7 +13,7 @@ from drone_swarm.model import SwarmModel
 
 def simuler(n_ticks=150, **reglages):
     """Lance une simulation et renvoie tout ce qui doit être identique d'un mode à l'autre."""
-    m = SwarmModel(Params(storm_tick=10_000, **reglages))
+    m = SwarmModel(Params(max_ticks=10_000, **reglages))
     trajectoire = []
     for _ in range(n_ticks):
         m.step()
@@ -64,7 +64,7 @@ def test_sans_barriere_un_drone_lit_un_message_du_tick_meme():
 
 def test_sans_barriere_le_resultat_change():
     def trajectoire(avec_barriere):
-        m = SwarmModel(Params(seed=2, comm_range=math.inf, storm_tick=10_000))
+        m = SwarmModel(Params(seed=2, comm_range=math.inf, max_ticks=10_000))
         m.use_barrier = avec_barriere
         positions = []
         for _ in range(100):
