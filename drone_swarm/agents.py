@@ -25,7 +25,7 @@ class DroneAgent(CellAgent):
         super().__init__(model)
         self.cell = cell
         self.battery = model.params.battery_ticks
-        self.explored = {cell.coordinate}   # cases que CE drone sait explorées (par lui ou par les autres)
+        self.explored = self.scanned_cells(cell.coordinate)   # cases que CE drone sait explorées (par lui ou par les autres)
         self.known_survivors = set()        # survivants que CE drone connaît
         self.state = "exploring"            # état du drone : exploring, returning, charging
         self.target = None                  # case inexplorée visée (None = pas de cible)
@@ -206,7 +206,23 @@ class DroneAgent(CellAgent):
     def move_to(self, pos: Pos) -> None:
         """Applique le déplacement décidé (et validé par le modèle)."""
         self.cell = self.model.grid[pos]
-        self.explored.add(pos)
+        self.explored |= self.scanned_cells(pos)
+
+    def scanned_cells(self, pos: Pos) -> set[Pos]:
+        """Cases balayées par le capteur depuis `pos` : rayon de détection (distance de Manhattan).
+
+        Une case est « explorée » dès que le capteur l'a balayée, même si le drone n'y est
+        pas passé : il n'a plus besoin d'y aller pour savoir si un survivant s'y trouve.
+        Avec un rayon de 0 (échelle 2), seule la case survolée est explorée.
+        """
+        radius = self.model.params.detection_radius
+        width, height = self.model.params.width, self.model.params.height
+        x, y = pos
+        return {(x + dx, y + dy)
+                for dx in range(-radius, radius + 1)
+                for dy in range(-radius + abs(dx), radius - abs(dx) + 1)
+                if 0 <= x + dx < width and 0 <= y + dy < height
+                and (x + dx, y + dy) not in self.model.city.obstacles}
 
     def update_battery(self) -> None:
         """Consommation en vol, recharge à la base."""

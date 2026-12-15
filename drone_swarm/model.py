@@ -8,13 +8,14 @@ from drone_swarm.agents import DroneAgent, SurvivorAgent
 from drone_swarm.async_runtime import get_runtime
 from drone_swarm.comms import CommNetwork
 from drone_swarm.config import Params
-from drone_swarm.environment import Pos, generate_map
+from drone_swarm.environment import Pos, generate_map, neighbors
 
 
 class SwarmModel(mesa.Model):
     """Simulation de l'essaim de drones."""
 
-    def __init__(self, params: Params | None = None, scenario=None, **overrides):
+    def __init__(self, params: Params | None = None, seed: int | None = None, scenario=None,
+                 **overrides):
         """Deux façons de créer un modèle :
 
         - SwarmModel(Params(n_drones=3))  : à partir d'un objet Params (scripts, tests) ;
@@ -23,7 +24,13 @@ class SwarmModel(mesa.Model):
 
         `scenario` est ignoré : depuis Mesa 3.5.4, le bouton Reset de Solara passe toujours
         un objet Scenario (mécanisme expérimental de Mesa) ; nos paramètres sont dans Params.
+
+        `seed` est un paramètre explicite (et pas seulement un champ de Params) car batch_run
+        regarde la signature du constructeur : s'il y trouve `seed`, il lui passe la graine de
+        chaque répétition ; sinon il passerait un argument `rng` inconnu de Params.
         """
+        if seed is not None:
+            overrides["seed"] = seed
         if params is None:
             params = Params(**overrides)
         elif overrides:
@@ -123,7 +130,10 @@ class SwarmModel(mesa.Model):
 
         Règle : un drone en exploration ne peut pas entrer dans une case déjà occupée
         par un drone, ni dans une case qu'un autre drone vient de réserver ce tick-ci.
-        S'il est bloqué, il reste sur place (vol stationnaire).
+        S'il est bloqué, il s'écarte sur une case voisine libre tirée au hasard (esquive),
+        ou reste sur place si aucune n'est libre. Sans esquive, deux drones qui visent
+        chacun la case de l'autre restent bloqués face à face jusqu'à ce que leur batterie
+        les oblige à rentrer (interblocage découvert lors des expériences de l'étape 6).
         Exceptions : la base (plusieurs drones peuvent s'y poser), et les drones qui
         rentrent ou rechargent (couloir de retour prioritaire, à une autre altitude).
         Ces exceptions garantissent qu'un drone qui rentre n'est jamais retardé,
@@ -137,11 +147,22 @@ class SwarmModel(mesa.Model):
             wants_to_move = target != drone.position
             if drone.state == "exploring" and wants_to_move and target != base:
                 if target in occupied or target in reserved:
-                    target = drone.position       # bloqué : reste sur place
                     self.blocked_moves += 1
+                    target = self.sidestep(drone, occupied | reserved)
             if target != base:
                 reserved.add(target)
             drone.move_to(target)
+
+    def sidestep(self, drone: DroneAgent, taken: set[Pos]) -> Pos:
+        """Case d'esquive d'un drone bloqué : une voisine libre au hasard, sinon sa case.
+
+        Une esquive coûte un déplacement comme un autre ; elle ne viole pas l'invariant de
+        batterie car le drone n'explore que s'il a au moins 2 ticks de marge.
+        """
+        free = [cell for cell in neighbors(drone.position, self.params.width,
+                                           self.params.height, self.city.obstacles)
+                if cell not in taken]
+        return drone.own_random.choice(free) if free else drone.position
 
     def detect_survivors(self):
         """Un survivant est repéré dès qu'il est à portée de détection d'un drone."""
