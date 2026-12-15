@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 
 import mesa
 from mesa.discrete_space import OrthogonalVonNeumannGrid
@@ -13,8 +14,20 @@ from drone_swarm.environment import Pos, generate_map
 class SwarmModel(mesa.Model):
     """Simulation de l'essaim de drones."""
 
-    def __init__(self, params: Params | None = None):
-        params = params or Params()
+    def __init__(self, params: Params | None = None, scenario=None, **overrides):
+        """Deux façons de créer un modèle :
+
+        - SwarmModel(Params(n_drones=3))  : à partir d'un objet Params (scripts, tests) ;
+        - SwarmModel(n_drones=3)          : avec des arguments nommés, comme l'exigent
+          la visualisation Solara et batch_run (étape 6).
+
+        `scenario` est ignoré : depuis Mesa 3.5.4, le bouton Reset de Solara passe toujours
+        un objet Scenario (mécanisme expérimental de Mesa) ; nos paramètres sont dans Params.
+        """
+        if params is None:
+            params = Params(**overrides)
+        elif overrides:
+            params = dataclasses.replace(params, **overrides)
         super().__init__(rng=params.seed)   # la graine initialise self.random
         self.params = params
 
@@ -47,6 +60,19 @@ class SwarmModel(mesa.Model):
         # Statistiques
         self.blocked_moves = 0          # déplacements refusés pour éviter une collision
 
+        # 6. Collecte des indicateurs, une ligne par tick (courbes de la visualisation,
+        #    analyse des expériences). Les noms des colonnes sont ceux des courbes.
+        self.datacollector = mesa.DataCollector(model_reporters={
+            "Trouvés (%)": lambda m: 100 * m.n_found() / len(m.survivors),
+            "Rapportés (%)": lambda m: 100 * m.n_reported() / len(m.survivors),
+            "Couverture (%)": lambda m: 100 * m.coverage(),
+            "Drones en vol": lambda m: sum(d.state != "charging" and d.position != m.params.base
+                                           for d in m.drones),
+            "Messages reçus": lambda m: m.network.messages_delivered,
+            "Déplacements bloqués": lambda m: m.blocked_moves,
+        })
+        self.datacollector.collect(self)    # état initial (tick 0)
+
     def step(self):
         """Un tick de simulation (self.steps est déjà incrémenté par Mesa)."""
         # ---- Phase 1 : chaque drone lit, décide, envoie (aucun drone ne bouge) ----
@@ -65,6 +91,7 @@ class SwarmModel(mesa.Model):
 
         self.detect_survivors()
         self.report_to_base()
+        self.datacollector.collect(self)
 
         # Fin de simulation
         if self.steps >= self.params.storm_tick or self.n_found() == len(self.survivors):
