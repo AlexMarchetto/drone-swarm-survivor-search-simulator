@@ -17,3 +17,6 @@ Thumbs.db
 
 # Scripts
 scripts/
+
+# Claude (configuration locale de l'outil)
+.claude/
