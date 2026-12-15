@@ -2,8 +2,9 @@ import mesa
 from mesa.discrete_space import OrthogonalVonNeumannGrid
 
 from drone_swarm.agents import DroneAgent, SurvivorAgent
+from drone_swarm.comms import CommNetwork
 from drone_swarm.config import Params
-from drone_swarm.environment import generate_map
+from drone_swarm.environment import Pos, generate_map
 
 
 class SwarmModel(mesa.Model):
@@ -29,21 +30,31 @@ class SwarmModel(mesa.Model):
             self.survivors.append(SurvivorAgent(self, cell))
 
         # 4. Les drones, tous à la base
-        # TODO : créer params.n_drones DroneAgent sur self.grid[params.base],
-        #        et garder la liste dans self.drones
         self.drones = []
         base_cell = self.grid[params.base]
         for _ in range(params.n_drones):
             self.drones.append(DroneAgent(self, base_cell))
 
+        # 5. Le réseau radio entre drones
+        self.network = CommNetwork(params.comm_enabled, params.comm_range)
+
+        # Statistiques
+        self.blocked_moves = 0          # déplacements refusés pour éviter une collision
+
     def step(self):
         """Un tick de simulation (self.steps est déjà incrémenté par Mesa)."""
-        # Phase 1 : décisions (aucun drone ne bouge)
+        # ---- Phase 1 : chaque drone lit, décide, envoie (aucun drone ne bouge) ----
+        # a) Lecture des messages reçus au tick précédent
+        for drone in self.drones:
+            drone.read_inbox()
+        # b) Décisions, uniquement à partir des connaissances locales
         intentions = {drone: drone.decide() for drone in self.drones}
+        # c) Envoi : les messages ne seront lus qu'au tick suivant
+        for drone in self.drones:
+            self.network.broadcast(drone, drone.make_message(self.steps), self.drones)
 
-        # Phase 2 : environnement
-        for drone, target in intentions.items():
-            drone.move_to(target)
+        # ---- Phase 2 : environnement ----
+        self.apply_moves(intentions)
 
         for drone in self.drones:
             drone.update_battery()
@@ -51,10 +62,36 @@ class SwarmModel(mesa.Model):
                 raise RuntimeError(f"Le drone {drone.unique_id} est tombé en panne en {drone.position}")
 
         self.detect_survivors()
+        self.report_to_base()
 
         # Fin de simulation
         if self.steps >= self.params.storm_tick or self.n_found() == len(self.survivors):
             self.running = False
+
+    def apply_moves(self, intentions: dict[DroneAgent, Pos]) -> None:
+        """Applique les déplacements en évitant les collisions entre drones.
+
+        Règle : un drone en exploration ne peut pas entrer dans une case déjà occupée
+        par un drone, ni dans une case qu'un autre drone vient de réserver ce tick-ci.
+        S'il est bloqué, il reste sur place (vol stationnaire).
+        Exceptions : la base (plusieurs drones peuvent s'y poser), et les drones qui
+        rentrent ou rechargent (couloir de retour prioritaire, à une autre altitude).
+        Ces exceptions garantissent qu'un drone qui rentre n'est jamais retardé,
+        donc que l'invariant « batterie >= distance à la base » reste vrai.
+        """
+        base = self.params.base
+        occupied = {drone.position for drone in self.drones if drone.position != base}
+        reserved = set()
+        for drone in self.drones:                 # ordre fixe : ordre de création
+            target = intentions[drone]
+            wants_to_move = target != drone.position
+            if drone.state == "exploring" and wants_to_move and target != base:
+                if target in occupied or target in reserved:
+                    target = drone.position       # bloqué : reste sur place
+                    self.blocked_moves += 1
+            if target != base:
+                reserved.add(target)
+            drone.move_to(target)
 
     def detect_survivors(self):
         """Un survivant est repéré dès qu'il est à portée de détection d'un drone."""
@@ -68,6 +105,30 @@ class SwarmModel(mesa.Model):
                     if survivor.found_at is None:
                         survivor.found_at = self.steps
 
+    def report_to_base(self):
+        """Un drone posé à la base transmet aux secouristes les survivants qu'il connaît.
+
+        La base ne renvoie rien aux drones : ce n'est pas un relais d'information
+        (sinon, même « communication OFF », les drones partageraient via la base).
+        """
+        for drone in self.drones:
+            if drone.position != self.params.base:
+                continue
+            for survivor in self.survivors:
+                if survivor.reported_at is None and survivor.cell.coordinate in drone.known_survivors:
+                    survivor.reported_at = self.steps
+
+    # ---- Indicateurs ----
+
     def n_found(self) -> int:
         """Nombre de survivants trouvés par au moins un drone."""
         return sum(1 for s in self.survivors if s.found_at is not None)
+
+    def n_reported(self) -> int:
+        """Nombre de survivants dont la position est connue à la base."""
+        return sum(1 for s in self.survivors if s.reported_at is not None)
+
+    def coverage(self) -> float:
+        """Part des cases libres explorées par au moins un drone (entre 0 et 1)."""
+        explorees = set().union(*(drone.explored for drone in self.drones))
+        return len(explorees) / len(self.city.dist_to_base)

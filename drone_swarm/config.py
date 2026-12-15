@@ -33,10 +33,12 @@ class Params:
     battery_ticks: int = minutes_to_ticks(28)       # Tableau 2, p. 11
     recharge_ticks: int = 10
     detection_radius: int = meters_to_cells(15)     # Tableau 3, p. 12
-    strategy: str = "frontier" # 'frontier' (vers l'inconnu) ou 'random (wander)
+    strategy: str = "frontier"        # "frontier" (vers l'inconnu) ou "random" (wander)
 
     # Communication
     comm_enabled: bool = True
-    comm_range: int = 4               # réduit volontairement (805 m = presque toute la grille)
+    comm_range: float = 4             # en cases, distance euclidienne ; réduit volontairement
+                                      # (805 m = 26 cases = presque toute la grille) ;
+                                      # float("inf") = portée illimitée
 
     seed: int | None = None

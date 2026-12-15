@@ -1,6 +1,10 @@
-from mesa.discrete_space import CellAgent, FixedAgent
-from drone_swarm.environment import Pos, neighbors, bfs_distances
 import math
+
+from mesa.discrete_space import CellAgent, FixedAgent
+
+from drone_swarm.environment import Pos, bfs_distances, neighbors
+from drone_swarm.messages import Message
+
 
 class SurvivorAgent(FixedAgent):
     """Un survivant immobile dans les ruines."""
@@ -9,6 +13,7 @@ class SurvivorAgent(FixedAgent):
         super().__init__(model)      # enregistre l'agent auprès du modèle
         self.cell = cell             # le place sur la grille
         self.found_at = None         # tick de la première détection (None = pas encore trouvé)
+        self.reported_at = None      # tick où sa position est rapportée à la base
 
 
 class DroneAgent(CellAgent):
@@ -18,18 +23,44 @@ class DroneAgent(CellAgent):
         super().__init__(model)
         self.cell = cell
         self.battery = model.params.battery_ticks
-        self.explored = {cell.coordinate}   # cases que CE drone a vues
+        self.explored = {cell.coordinate}   # cases que CE drone sait explorées (par lui ou par les autres)
         self.known_survivors = set()        # survivants que CE drone connaît
-        self.state = "exploring" # Etat du drone (exploring, returning, charging)
-        self.target = None # case inexplorée visée (None = pas de cible)
+        self.state = "exploring"            # état du drone : exploring, returning, charging
+        self.target = None                  # case inexplorée visée (None = pas de cible)
+
+        # Communication (étape 3)
+        self.inbox: list[Message] = []      # boîte aux lettres : messages reçus au tick précédent
+        self.others_targets: dict[int, Pos] = {}   # cibles annoncées par les drones à portée
+
+        # Mémoire des distances vers la cible (évite un BFS par tick)
+        self._target_distances: dict[Pos, int] = {}
+        self._distances_for: Pos | None = None
 
     @property
     def position(self) -> Pos:
         """Position (x, y) du drone."""
         return self.cell.coordinate
 
+    # ------------------------------------------------------------------
+    # Phase 1 : lire, décider, envoyer
+    # ------------------------------------------------------------------
+
+    def read_inbox(self) -> None:
+        """Fusionne les messages reçus avec la connaissance du drone, puis vide la boîte.
+
+        Les cibles des autres ne sont gardées que pour CE tick : on n'évite que les
+        cibles des drones actuellement à portée (information fraîche et locale).
+        """
+        self.others_targets = {}
+        for message in self.inbox:
+            self.explored |= message.explored
+            self.known_survivors |= message.survivors
+            if message.target is not None:
+                self.others_targets[message.sender_id] = message.target
+        self.inbox.clear()
+
     def decide(self) -> Pos:
-        """Phase 1 : choisit la case visée, par subsomption (le 1er comportement actif gagne)."""
+        """Choisit la case visée, par subsomption (le 1er comportement actif gagne)."""
         city = self.model.city
         distance = city.dist_to_base[self.position]
 
@@ -49,8 +80,26 @@ class DroneAgent(CellAgent):
             return self._wander()
         return self._explore()
 
+    def make_message(self, tick: int) -> Message:
+        """Le message que le drone diffuse : tout ce qu'il sait, plus sa cible.
+
+        La cible n'est annoncée qu'en exploration : un drone qui rentre recharger
+        ne doit pas « bloquer » une zone qu'il ne visitera pas avant longtemps.
+        """
+        return Message(
+            sender_id=self.unique_id,
+            tick=tick,
+            explored=frozenset(self.explored),
+            survivors=frozenset(self.known_survivors),
+            target=self.target if self.state == "exploring" else None,
+        )
+
+    # ------------------------------------------------------------------
+    # Comportements
+    # ------------------------------------------------------------------
+
     def _wander(self) -> Pos:
-        """Une case voisine accessible au hasard (ancien contenu de decide)."""
+        """Une case voisine accessible au hasard."""
         city = self.model.city
         choix = neighbors(self.position, city.width, city.height, city.obstacles)
         if not choix:
@@ -66,8 +115,72 @@ class DroneAgent(CellAgent):
     def _step_toward_base(self) -> Pos:
         return self._step_toward(self.model.city.dist_to_base)
 
+    def _choose_target(self) -> Pos | None:
+        """La case inexplorée la plus proche, en évitant les cibles annoncées par les autres.
+
+        Égalités départagées au hasard. Si toutes les cases inconnues sont déjà
+        visées par d'autres, on en prend quand même une (mieux que rester inactif).
+        """
+        city = self.model.city
+        distances = bfs_distances(self.position, city.width, city.height, city.obstacles)
+
+        # 1. Les cases atteignables que CE drone ne sait pas encore explorées
+        inconnues = sorted(case for case in distances if case not in self.explored)
+        if not inconnues:
+            return None
+
+        # 2. On retire celles que d'autres drones visent déjà (idée du « scatter » de l'article)
+        prises = set(self.others_targets.values())
+        libres = [case for case in inconnues if case not in prises]
+        candidates = libres or inconnues
+
+        # 3. Les plus proches, puis tirage au hasard parmi les ex aequo
+        d_min = min(distances[case] for case in candidates)
+        plus_proches = [case for case in candidates if distances[case] == d_min]
+        return self.random.choice(plus_proches)
+
+    def _target_taken(self) -> bool:
+        """Vrai si un drone à portée vise la même case et a la priorité (plus petit unique_id).
+
+        Sans cette règle de priorité, deux drones qui découvrent qu'ils visent la
+        même case abandonneraient TOUS LES DEUX ; ici, un seul cède.
+        """
+        return any(
+            other_id < self.unique_id and other_target == self.target
+            for other_id, other_target in self.others_targets.items()
+        )
+
+    def _explore(self) -> Pos:
+        """Avance d'un pas vers la case inexplorée la plus proche."""
+        city = self.model.city
+
+        # 1. Pas de cible, cible déjà explorée (par lui ou un autre), ou prise : on en change
+        if self.target is None or self.target in self.explored or self._target_taken():
+            self.target = self._choose_target()
+
+        # 2. Tout est exploré : on se balade (comportement de dernier recours)
+        if self.target is None:
+            return self._wander()
+
+        # 3. Distances depuis la cible, calculées une seule fois par cible
+        if self._distances_for != self.target:
+            self._target_distances = bfs_distances(self.target, city.width, city.height, city.obstacles)
+            self._distances_for = self.target
+
+        # 4. Un pas vers la cible
+        return self._step_toward(self._target_distances)
+
+    # ------------------------------------------------------------------
+    # Phase 2 : appelées par le modèle
+    # ------------------------------------------------------------------
+
+    def move_to(self, pos: Pos) -> None:
+        """Applique le déplacement décidé (et validé par le modèle)."""
+        self.cell = self.model.grid[pos]
+        self.explored.add(pos)
+
     def update_battery(self) -> None:
-        """Phase 2 : appelé par le modèle après les déplacements."""
+        """Consommation en vol, recharge à la base."""
         params = self.model.params
         if self.state == "charging":
             # Posé à la base : on recharge, sans dépasser la batterie pleine
@@ -76,47 +189,3 @@ class DroneAgent(CellAgent):
         else:
             # En vol (exploration ou retour) : 1 tick de vol = 1 unité d'énergie
             self.battery -= 1
-
-    def move_to(self, pos: Pos) -> None:
-        """Phase 2 : appelé par le modèle pour appliquer le déplacement."""
-        self.cell = self.model.grid[pos]
-        self.explored.add(pos)
-
-    def _choose_target(self) -> Pos | None:
-        """La case inexplorée la plus proche (égalités départagées au hasard)."""
-        city = self.model.city
-        distances = bfs_distances(self.position, city.width, city.height, city.obstacles)
-
-        # 1. Les cases atteignables que CE drone n'a pas encore explorées
-        inconnues = sorted(case for case in distances if case not in self.explored)
-
-        # 2. Plus rien à explorer
-        if not inconnues:
-            return None
-
-        # 3. La distance de la (ou des) plus proche(s)
-        d_min = min(distances[case] for case in inconnues)
-
-        # 4. Toutes les inconnues à cette distance (souvent plusieurs ex aequo)
-        plus_proches = [case for case in inconnues if distances[case] == d_min]
-
-        # 5. Tirage au hasard parmi les ex aequo
-        return self.random.choice(plus_proches)
-
-    def _explore(self) -> Pos:
-        """Avance d'un pas vers la case inexplorée la plus proche."""
-        city = self.model.city
-
-        # 1. Pas de cible, ou cible déjà atteinte : on en choisit une nouvelle
-        if self.target is None or self.target in self.explored:
-            self.target = self._choose_target()
-
-        # 2. Tout est exploré : on se balade (comportement de dernier recours)
-        if self.target is None:
-            return self._wander()
-
-        # 3. Distances depuis la cible
-        distances = bfs_distances(self.target, city.width, city.height, city.obstacles)
-
-        # 4. Un pas vers la cible
-        return self._step_toward(distances)
