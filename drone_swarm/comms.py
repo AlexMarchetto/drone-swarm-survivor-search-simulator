@@ -7,7 +7,7 @@ from drone_swarm.messages import Message
 class CommNetwork:
     """Réseau Wi-Fi ad hoc entre drones (pas d'infrastructure : les réseaux sont détruits).
 
-    Un message diffusé est déposé dans la boîte aux lettres (`inbox`) de chaque drone
+    Un message diffusé est déposé dans la boîte aux lettres (`mailbox`) de chaque drone
     à portée. Il ne sera lu qu'au tick suivant : la radio n'est pas instantanée.
     """
 
@@ -27,5 +27,5 @@ class CommNetwork:
             return
         for other in drones:
             if other is not sender and self.in_range(sender.position, other.position):
-                other.inbox.append(message)
+                other.receive(message)
                 self.messages_delivered += 1

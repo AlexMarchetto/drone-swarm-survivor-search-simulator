@@ -1,4 +1,6 @@
+import asyncio
 import math
+import random
 
 from mesa.discrete_space import CellAgent, FixedAgent
 
@@ -28,8 +30,13 @@ class DroneAgent(CellAgent):
         self.state = "exploring"            # état du drone : exploring, returning, charging
         self.target = None                  # case inexplorée visée (None = pas de cible)
 
-        # Communication (étape 3)
-        self.inbox: list[Message] = []      # boîte aux lettres : messages reçus au tick précédent
+        # Générateur aléatoire PROPRE au drone, tiré du générateur du modèle (donc reproductible).
+        # Ainsi ses tirages ne dépendent pas de l'ordre dans lequel les drones s'exécutent :
+        # indispensable en mode asyncio, où cet ordre n'est pas celui de création.
+        self.own_random = random.Random(model.random.getrandbits(64))
+
+        # Communication
+        self.mailbox: asyncio.Queue[Message] = asyncio.Queue()   # boîte aux lettres
         self.others_targets: dict[int, Pos] = {}   # cibles annoncées par les drones à portée
 
         # Mémoire des distances vers la cible (évite un BFS par tick)
@@ -45,19 +52,41 @@ class DroneAgent(CellAgent):
     # Phase 1 : lire, décider, envoyer
     # ------------------------------------------------------------------
 
+    async def run_turn(self, barrier: asyncio.Barrier | None, tick: int) -> Pos:
+        """Le tour du drone, exécuté comme une coroutine (mode asyncio).
+
+        Tous les drones tournent en même temps dans la boucle asyncio. La barrière
+        garantit que TOUS ont lu leurs messages avant que QUICONQUE n'envoie les siens :
+        sinon un drone pourrait lire un message envoyé pendant ce même tick, alors que
+        la radio met un tick à livrer un message. (barrier=None ne sert qu'à le démontrer
+        dans les tests.)
+        """
+        self.read_inbox()
+        if barrier is not None:
+            await barrier.wait()          # point de rendez-vous : on attend les autres drones
+        target = self.decide()
+        self.model.network.broadcast(self, self.make_message(tick), self.model.drones)
+        return target
+
+    def receive(self, message: Message) -> None:
+        """Appelé par le réseau : dépose un message dans la boîte aux lettres."""
+        self.mailbox.put_nowait(message)
+
     def read_inbox(self) -> None:
-        """Fusionne les messages reçus avec la connaissance du drone, puis vide la boîte.
+        """Vide la boîte aux lettres et fusionne les messages avec la connaissance du drone.
 
         Les cibles des autres ne sont gardées que pour CE tick : on n'évite que les
         cibles des drones actuellement à portée (information fraîche et locale).
+        La fusion ne dépend pas de l'ordre des messages (unions d'ensembles, dictionnaire
+        indexé par expéditeur) : peu importe quel drone a envoyé en premier.
         """
         self.others_targets = {}
-        for message in self.inbox:
+        while not self.mailbox.empty():
+            message = self.mailbox.get_nowait()
             self.explored |= message.explored
             self.known_survivors |= message.survivors
             if message.target is not None:
                 self.others_targets[message.sender_id] = message.target
-        self.inbox.clear()
 
     def decide(self) -> Pos:
         """Choisit la case visée, par subsomption (le 1er comportement actif gagne)."""
@@ -104,7 +133,7 @@ class DroneAgent(CellAgent):
         choix = neighbors(self.position, city.width, city.height, city.obstacles)
         if not choix:
             return self.position
-        return self.random.choice(choix)
+        return self.own_random.choice(choix)
 
     def _step_toward(self, distances: dict[Pos, int]) -> Pos:
         """La case voisine la plus proche de la destination décrite par `distances`."""
@@ -137,7 +166,7 @@ class DroneAgent(CellAgent):
         # 3. Les plus proches, puis tirage au hasard parmi les ex aequo
         d_min = min(distances[case] for case in candidates)
         plus_proches = [case for case in candidates if distances[case] == d_min]
-        return self.random.choice(plus_proches)
+        return self.own_random.choice(plus_proches)
 
     def _target_taken(self) -> bool:
         """Vrai si un drone à portée vise la même case et a la priorité (plus petit unique_id).

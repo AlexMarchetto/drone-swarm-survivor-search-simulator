@@ -41,6 +41,10 @@ class Params:
                                       # (805 m = 26 cases = presque toute la grille) ;
                                       # float("inf") = portée illimitée
 
+    # Exécution
+    async_mode: bool = True           # True : drones = coroutines asyncio (étape 4) ;
+                                      # False : version séquentielle de référence (même résultat)
+
     seed: int | None = None
 
     def __post_init__(self):

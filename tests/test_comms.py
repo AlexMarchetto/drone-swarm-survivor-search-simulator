@@ -56,16 +56,16 @@ def test_diffusion_seulement_aux_drones_a_portee():
     b.move_to((5, 7))                               # à 2 cases de a : à portée
     c.move_to((0, 0))                               # trop loin (7,07 cases)
     m.network.broadcast(a, a.make_message(tick=0), m.drones)
-    assert len(a.inbox) == 0                        # on ne s'envoie pas de message à soi-même
-    assert len(b.inbox) == 1
-    assert len(c.inbox) == 0
+    assert a.mailbox.qsize() == 0                        # on ne s'envoie pas de message à soi-même
+    assert b.mailbox.qsize() == 1
+    assert c.mailbox.qsize() == 0
     assert m.network.messages_delivered == 1
 
 
 def test_communication_desactivee():
     m = SwarmModel(Params(n_drones=3, seed=2, comm_enabled=False))
     m.network.broadcast(m.drones[0], m.drones[0].make_message(tick=0), m.drones)
-    assert all(len(drone.inbox) == 0 for drone in m.drones)
+    assert all(drone.mailbox.qsize() == 0 for drone in m.drones)
 
 
 # ---------- Fusion des connaissances ----------
@@ -73,7 +73,7 @@ def test_communication_desactivee():
 def test_lire_un_message_fusionne_les_connaissances():
     m = SwarmModel(Params(n_drones=2, seed=3))
     a, b = m.drones
-    b.inbox.append(Message(
+    b.receive(Message(
         sender_id=a.unique_id, tick=0,
         explored=frozenset({(3, 3), (3, 4)}), survivors=frozenset({(7, 7)}), target=(6, 6),
     ))
@@ -81,7 +81,7 @@ def test_lire_un_message_fusionne_les_connaissances():
     assert {(3, 3), (3, 4), m.params.base} <= b.explored
     assert (7, 7) in b.known_survivors
     assert b.others_targets == {a.unique_id: (6, 6)}
-    assert b.inbox == []                            # la boîte est vidée après lecture
+    assert b.mailbox.empty()                         # la boîte est vidée après lecture
 
 
 def test_les_cibles_des_autres_ne_sont_gardees_qu_un_tick():
@@ -96,7 +96,7 @@ def test_un_message_est_lu_au_tick_suivant():
     # Envoyé au tick t, déposé dans la boîte, lu seulement au début du tick t+1
     m = SwarmModel(Params(n_drones=2, seed=4, comm_range=INFINI))
     m.step()
-    assert all(len(drone.inbox) == 1 for drone in m.drones)   # reçu, pas encore lu
+    assert all(drone.mailbox.qsize() == 1 for drone in m.drones)   # reçu, pas encore lu
 
 
 def test_avec_communication_tout_le_monde_apprend_un_survivant():

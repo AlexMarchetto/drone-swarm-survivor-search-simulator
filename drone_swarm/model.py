@@ -1,7 +1,10 @@
+import asyncio
+
 import mesa
 from mesa.discrete_space import OrthogonalVonNeumannGrid
 
 from drone_swarm.agents import DroneAgent, SurvivorAgent
+from drone_swarm.async_runtime import get_runtime
 from drone_swarm.comms import CommNetwork
 from drone_swarm.config import Params
 from drone_swarm.environment import Pos, generate_map
@@ -38,20 +41,19 @@ class SwarmModel(mesa.Model):
         # 5. Le réseau radio entre drones
         self.network = CommNetwork(params.comm_enabled, params.comm_range)
 
+        # Mode asyncio : la barrière ne se désactive que pour démontrer son utilité (tests)
+        self.use_barrier = True
+
         # Statistiques
         self.blocked_moves = 0          # déplacements refusés pour éviter une collision
 
     def step(self):
         """Un tick de simulation (self.steps est déjà incrémenté par Mesa)."""
         # ---- Phase 1 : chaque drone lit, décide, envoie (aucun drone ne bouge) ----
-        # a) Lecture des messages reçus au tick précédent
-        for drone in self.drones:
-            drone.read_inbox()
-        # b) Décisions, uniquement à partir des connaissances locales
-        intentions = {drone: drone.decide() for drone in self.drones}
-        # c) Envoi : les messages ne seront lus qu'au tick suivant
-        for drone in self.drones:
-            self.network.broadcast(drone, drone.make_message(self.steps), self.drones)
+        if self.params.async_mode:
+            intentions = get_runtime().run(self.concurrent_phase())
+        else:
+            intentions = self.sequential_phase()
 
         # ---- Phase 2 : environnement ----
         self.apply_moves(intentions)
@@ -67,6 +69,27 @@ class SwarmModel(mesa.Model):
         # Fin de simulation
         if self.steps >= self.params.storm_tick or self.n_found() == len(self.survivors):
             self.running = False
+
+    def sequential_phase(self) -> dict[DroneAgent, Pos]:
+        """Phase 1, version séquentielle (référence) : tout le monde lit, puis décide, puis envoie."""
+        for drone in self.drones:
+            drone.read_inbox()
+        intentions = {drone: drone.decide() for drone in self.drones}
+        for drone in self.drones:
+            self.network.broadcast(drone, drone.make_message(self.steps), self.drones)
+        return intentions
+
+    async def concurrent_phase(self) -> dict[DroneAgent, Pos]:
+        """Phase 1, version concurrente : chaque drone est une coroutine (run_turn).
+
+        asyncio.gather lance toutes les coroutines « en même temps » et attend qu'elles
+        aient toutes fini. La barrière (une par tick) sépare la lecture de l'envoi.
+        """
+        barrier = asyncio.Barrier(len(self.drones)) if self.use_barrier else None
+        targets = await asyncio.gather(
+            *(drone.run_turn(barrier, self.steps) for drone in self.drones)
+        )
+        return dict(zip(self.drones, targets))      # gather rend les résultats dans l'ordre
 
     def apply_moves(self, intentions: dict[DroneAgent, Pos]) -> None:
         """Applique les déplacements en évitant les collisions entre drones.
