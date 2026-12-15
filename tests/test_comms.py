@@ -52,9 +52,9 @@ def test_portee_euclidienne():
 
 def test_diffusion_seulement_aux_drones_a_portee():
     m = SwarmModel(Params(n_drones=3, seed=2, obstacle_ratio=0, comm_range=2))
-    a, b, c = m.drones
-    b.move_to((0, 2))                               # à 2 cases de a : à portée
-    c.move_to((5, 5))                               # trop loin
+    a, b, c = m.drones                              # a reste à la base, au centre (5, 5)
+    b.move_to((5, 7))                               # à 2 cases de a : à portée
+    c.move_to((0, 0))                               # trop loin (7,07 cases)
     m.network.broadcast(a, a.make_message(tick=0), m.drones)
     assert len(a.inbox) == 0                        # on ne s'envoie pas de message à soi-même
     assert len(b.inbox) == 1
@@ -126,12 +126,13 @@ def test_sans_communication_chacun_ne_connait_que_ce_qu_il_a_vu():
 # ---------- Répartition des cibles ----------
 
 def test_une_cible_annoncee_par_un_autre_est_evitee():
-    # Sans obstacle, depuis la base (0,0), les 2 inconnues les plus proches sont (1,0) et (0,1)
+    # Sans obstacle, depuis la base (5,5), les 4 inconnues les plus proches sont ses voisines.
+    # Trois sont annoncées par d'autres drones : il ne reste que (5,4).
     m = SwarmModel(Params(n_drones=2, seed=7, obstacle_ratio=0))
     drone = m.drones[1]
-    drone.others_targets = {m.drones[0].unique_id: (1, 0)}
+    drone.others_targets = {101: (6, 5), 102: (4, 5), 103: (5, 6)}
     for _ in range(20):
-        assert drone._choose_target() == (0, 1)
+        assert drone._choose_target() == (5, 4)
 
 
 def test_si_tout_est_pris_on_choisit_quand_meme():

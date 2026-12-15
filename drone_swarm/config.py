@@ -23,7 +23,7 @@ class Params:
     # Environnement
     width: int = 10
     height: int = 10
-    base: tuple[int, int] = (0, 0)
+    base: tuple[int, int] | None = None   # None = centre de la grille (voir __post_init__)
     obstacle_ratio: float = 0.15      # proportion de cases interdites au vol
     n_survivors: int = 10
     storm_tick: int = 240             # arrivée de la tempête
@@ -42,3 +42,14 @@ class Params:
                                       # float("inf") = portée illimitée
 
     seed: int | None = None
+
+    def __post_init__(self):
+        """Appelé automatiquement après le __init__ généré par la dataclass.
+
+        Base au centre par défaut : avec 56 ticks de batterie, un drone ne peut faire
+        l'aller-retour que vers les cases à moins de ~28 cases de la base. Depuis un
+        coin de la grille 30 x 30, cela ne couvre que 45 % de la carte ; depuis le
+        centre, 99 %.
+        """
+        if self.base is None:
+            self.base = (self.width // 2, self.height // 2)

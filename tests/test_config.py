@@ -30,6 +30,15 @@ def test_params_par_defaut():
     assert p.battery_ticks == 56
 
 
+def test_la_base_est_au_centre_par_defaut():
+    assert Params().base == (5, 5)                          # grille 10 x 10
+    assert Params(width=30, height=30).base == (15, 15)     # grille du scénario
+
+
+def test_une_base_choisie_est_conservee():
+    assert Params(base=(0, 0)).base == (0, 0)
+
+
 def test_params_on_peut_changer_un_seul_parametre():
     p = Params(n_drones=3)
     assert p.n_drones == 3        # la valeur demandée
